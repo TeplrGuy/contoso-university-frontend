@@ -1,36 +1,84 @@
-name: Contoso-Repository-Bootstrap-$(Date:yyyyMMdd).$(Rev:r)
+name: Contoso-Frontend-$(Date:yyyyMMdd).$(Rev:r)
 
-trigger: none
-pr: none
+trigger:
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - main
 
 pool:
   vmImage: windows-latest
 
 jobs:
-  - job: VerifyBootstrapTree
-    displayName: Verify repository bootstrap metadata only
-    timeoutInMinutes: 5
+  - job: FrontendBaseline
+    displayName: Build and verify frontend baseline
+    timeoutInMinutes: 15
     steps:
       - checkout: self
         clean: true
         persistCredentials: false
-        fetchDepth: 1
-        fetchTags: false
-        submodules: false
+
+      - task: UseDotNet@2
+        displayName: Install SDK for isolated .NET 6 smoke tests
+        inputs:
+          packageType: sdk
+          version: 6.0.428
+
+      - task: UseDotNet@2
+        displayName: Install repository build SDK
+        inputs:
+          packageType: sdk
+          useGlobalJson: true
+
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: '3.12'
+
+      - task: UseNode@1
+        inputs:
+          version: '24.x'
 
       - pwsh: |
-          $ErrorActionPreference = 'Stop'
-          $entries = @(git ls-tree --full-tree --format='%(objectmode) %(path)' HEAD)
-          if ($LASTEXITCODE -ne 0) { throw 'Could not read the checked-out Git tree.' }
-          if ($entries.Count -ne 2 -or
-              '100644 README.md' -cnotin $entries -or
-              '100644 azure-pipelines.yml' -cnotin $entries) {
-            throw 'Bootstrap must contain only regular README.md and azure-pipelines.yml files.'
-          }
-          $title = Get-Content -LiteralPath 'README.md' -TotalCount 1
-          if ($title -cnotin @('# Contoso University Frontend', '# Contoso University Backend')) {
-            throw 'README does not identify a Contoso University application repository.'
-          }
-          'PASS: repository bootstrap metadata only. Application CI was not run.'
-        displayName: Assert the bootstrap file allowlist
-        workingDirectory: $(Build.SourcesDirectory)
+          $project = '.\src\ContosoUniversity.WebApplication\ContosoUniversity.WebApplication.csproj'
+          dotnet build $project -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish $project -c Release --no-build -o $env:BASELINE_OUTPUT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python .\tests\smoke.py --app (Join-Path $env:BASELINE_OUTPUT 'ContosoUniversity.WebApplication.dll')
+          exit $LASTEXITCODE
+        displayName: Build, publish and exercise Razor Pages
+        env:
+          BASELINE_OUTPUT: $(Build.ArtifactStagingDirectory)\frontend
+
+      - pwsh: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx --no-install playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:browser -- --app (Join-Path $env:BASELINE_OUTPUT 'ContosoUniversity.WebApplication.dll')
+          exit $LASTEXITCODE
+        displayName: Verify student search and details in Chromium
+        env:
+          BASELINE_OUTPUT: $(Build.ArtifactStagingDirectory)\frontend
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: $(Agent.TempDirectory)\contoso-students.xml
+
+      - task: PublishTestResults@2
+        displayName: Publish Chromium results
+        condition: succeededOrFailed()
+        inputs:
+          testResultsFormat: JUnit
+          searchFolder: $(Agent.TempDirectory)
+          testResultsFiles: contoso-students.xml
+          testRunTitle: Contoso University Student Records - Chromium
+          failTaskOnFailedTests: true
+          failTaskOnFailureToPublishResults: true
+          failTaskOnMissingResultsFile: true
+          publishRunAttachments: false
+
+      - publish: $(Build.ArtifactStagingDirectory)\frontend
+        artifact: frontend-local-baseline-$(Build.BuildId)
+        displayName: Publish frontend baseline, not a deployment artifact

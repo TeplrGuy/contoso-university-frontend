@@ -1,0 +1,12 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Content Remove="wwwroot\images\Contoso.jpg;wwwroot\images\Contoso_CAI.jpg;wwwroot\images\banner1.svg;wwwroot\images\banner2.svg;wwwroot\images\banner3.svg;wwwroot\favicon.ico;wwwroot\lib\bootstrap\dist\fonts\**\*" />
+  </ItemGroup>
+
+</Project>
