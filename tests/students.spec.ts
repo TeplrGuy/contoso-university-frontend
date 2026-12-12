@@ -56,7 +56,18 @@ test('student search renders unpaged results and opens student details', async (
 });
 
 test('browser fixture keeps the frontend root on loopback', async ({ page }) => {
-  const response = await page.goto(`${base}/`);
+  const redirectResponse = await page.request.get(`${base}/`, { maxRedirects: 0 });
+  expect(redirectResponse.status()).toBe(302);
+  const location = redirectResponse.headers().location;
+  expect(location).toBeDefined();
+  if (!location) {
+    throw new Error('The frontend root redirect did not include a Location header.');
+  }
+  const redirectTarget = new URL(location, base);
+  expect(redirectTarget.origin).toBe(applicationOrigin);
+  expect(redirectTarget.pathname).toBe('/Index');
+
+  const response = await page.goto(`${base}/Index`);
   expect(response?.status()).toBe(200);
   expect(new URL(page.url()).origin).toBe(base);
   await expect(page.locator('img[src="/images/campus.svg"]')).toBeVisible();
@@ -68,6 +79,14 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
   const assetTraffic: string[] = [];
+  const cdnResponses = new Map<string, number>();
+  const expectedCdnUrls = [
+    'https://cdn.jsdelivr.net/npm/bootstrap@3.4.1/dist/css/bootstrap.min.css',
+    'https://cdn.jsdelivr.net/npm/jquery@3.8.0/dist/jquery.min.js',
+    'https://cdn.jsdelivr.net/npm/bootstrap@3.4.1/dist/js/bootstrap.min.js',
+    'https://cdn.jsdelivr.net/npm/jquery-validation@1.22.1/dist/jquery.validate.min.js',
+    'https://ajax.aspnetcdn.com/ajax/jquery.validation.unobtrusive/3.2.9/jquery.validate.unobtrusive.min.js',
+  ];
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('console', message => {
     if (message.type() === 'error') {
@@ -76,22 +95,25 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
   });
   page.on('request', request => {
     const url = request.url();
-    if (/cdn\.jsdelivr\.net|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+    if (/cdn\.jsdelivr\.net|ajax\.aspnetcdn\.com|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
       assetTraffic.push(`request ${url}`);
     }
   });
   page.on('response', response => {
     const url = response.url();
-    if (/cdn\.jsdelivr\.net|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+    if (/cdn\.jsdelivr\.net|ajax\.aspnetcdn\.com|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
       const headers = response.headers();
       assetTraffic.push(
         `response ${response.status()} ${headers['content-length'] ?? 'unknown'} bytes ${url}`,
       );
     }
+    if (/^https:\/\/(?:cdn\.jsdelivr\.net|ajax\.aspnetcdn\.com)\//.test(url)) {
+      cdnResponses.set(url, response.status());
+    }
   });
   page.on('requestfailed', request => {
     const url = request.url();
-    if (/cdn\.jsdelivr\.net|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+    if (/cdn\.jsdelivr\.net|ajax\.aspnetcdn\.com|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
       assetTraffic.push(`failed ${request.failure()?.errorText} ${url}`);
     }
   });
@@ -99,6 +121,9 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
   const navigationResponse = await page.goto(`${base}/Students/Create`);
 
   try {
+    expect([...cdnResponses.keys()].sort()).toEqual(expectedCdnUrls.sort());
+    expect([...cdnResponses.values()]).toEqual(expectedCdnUrls.map(() => 503));
+
     await expect.poll(() => page.evaluate(() => {
       type JQueryFallbackSurface = {
         fn?: { jquery?: string; modal?: unknown };
@@ -127,6 +152,7 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
       pageErrors,
       consoleErrors,
       assetTraffic,
+      cdnResponses: [...cdnResponses.entries()],
       surface: await page.evaluate(() => {
         const jquery = (window as Window & { jQuery?: { fn?: { jquery?: string } } }).jQuery;
         const skipLink = document.querySelector('.skip-link');
@@ -147,6 +173,8 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
   }
 
   await page.getByRole('button', { name: 'Toggle navigation' }).click();
-  await expect(page.locator('.navbar-collapse')).toHaveClass(/in/);
+  const menu = page.locator('.navbar-collapse');
+  await expect(menu).toHaveClass(/\bin\b/);
+  await expect(menu).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
