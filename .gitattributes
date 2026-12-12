@@ -1,1 +1,4 @@
 .github/workflows/*.lock.yml linguist-generated=true
+
+# Preserve the exact bytes covered by the production CDN SRI hashes on Windows checkouts.
+src/ContosoUniversity.WebApplication/wwwroot/lib/** -text
