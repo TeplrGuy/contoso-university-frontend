@@ -64,3 +64,40 @@ test('student search renders unpaged results and opens student details', async (
 test('browser fixture does not follow the frontend root redirect', async ({ page }) => {
   await expect(page.goto(`${base}/`)).rejects.toThrow('net::ERR_FAILED');
 });
+
+test('Production loads local vendor fallbacks when CDN requests fail', async ({ page }) => {
+  test.skip(process.env.CONTOSO_TEST_ENVIRONMENT !== 'Production', 'Requires the Production asset configuration.');
+
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${base}/Students/Create`);
+
+  const runtime = await page.evaluate(() => {
+    type JQueryFallbackSurface = {
+      fn?: { jquery?: string; modal?: unknown };
+      validator?: { unobtrusive?: unknown };
+    };
+    const jquery = (window as Window & { jQuery?: JQueryFallbackSurface }).jQuery;
+    const skipLink = document.querySelector('.skip-link');
+    return {
+      jqueryVersion: jquery?.fn?.jquery,
+      bootstrapModal: typeof jquery?.fn?.modal,
+      validator: typeof jquery?.validator,
+      unobtrusive: typeof jquery?.validator?.unobtrusive,
+      skipLinkPosition: skipLink ? getComputedStyle(skipLink).position : null,
+    };
+  });
+
+  expect(runtime).toEqual({
+    jqueryVersion: '3.8.0',
+    bootstrapModal: 'function',
+    validator: 'function',
+    unobtrusive: 'object',
+    skipLinkPosition: 'absolute',
+  });
+
+  await page.getByRole('button', { name: 'Toggle navigation' }).click();
+  await expect(page.locator('.navbar-collapse')).toHaveClass(/in/);
+  expect(pageErrors).toEqual([]);
+});
