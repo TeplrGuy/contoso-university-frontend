@@ -4,23 +4,17 @@ const base = process.env.CONTOSO_TEST_URL;
 if (!base || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) {
   throw new Error('Run npm run test:browser to start the loopback frontend and fixture.');
 }
+const applicationOrigin = new URL(base).origin;
 
 test.use({ serviceWorkers: 'block' });
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/*', async route => {
-    if (new URL(route.request().url()).origin !== base) {
-      await route.abort();
+    if (new URL(route.request().url()).origin !== applicationOrigin) {
+      await route.fulfill({ status: 503, contentType: 'text/plain', body: 'CDN unavailable' });
       return;
     }
-
-    // Keep redirect responses from bypassing the first-request route check.
-    const response = await route.fetch({ maxRedirects: 0, timeout: 5000 });
-    if (response.status() >= 300 && response.status() < 400 && response.headers().location) {
-      await route.abort();
-      return;
-    }
-    await route.fulfill({ response });
+    await route.continue();
   });
 });
 
@@ -61,6 +55,126 @@ test('student search renders unpaged results and opens student details', async (
   await expect(student).toHaveCount(0);
 });
 
-test('browser fixture does not follow the frontend root redirect', async ({ page }) => {
-  await expect(page.goto(`${base}/`)).rejects.toThrow('net::ERR_FAILED');
+test('browser fixture keeps the frontend root on loopback', async ({ page }) => {
+  const redirectResponse = await page.request.get(`${base}/`, { maxRedirects: 0 });
+  expect(redirectResponse.status()).toBe(302);
+  const location = redirectResponse.headers().location;
+  expect(location).toBeDefined();
+  if (!location) {
+    throw new Error('The frontend root redirect did not include a Location header.');
+  }
+  const redirectTarget = new URL(location, base);
+  expect(redirectTarget.origin).toBe(applicationOrigin);
+  expect(redirectTarget.pathname).toBe('/Index');
+
+  const response = await page.goto(`${base}/Index`);
+  expect(response?.status()).toBe(200);
+  expect(new URL(page.url()).origin).toBe(base);
+  await expect(page.locator('img[src="/images/campus.svg"]')).toBeVisible();
+});
+
+test('Production loads local vendor fallbacks when CDN requests fail', async ({ page }) => {
+  test.skip(process.env.CONTOSO_TEST_ENVIRONMENT !== 'Production', 'Requires the Production asset configuration.');
+
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  const assetTraffic: string[] = [];
+  const cdnResponses = new Map<string, number>();
+  const expectedCdnUrls = [
+    'https://cdn.jsdelivr.net/npm/bootstrap@3.4.1/dist/css/bootstrap.min.css',
+    'https://cdn.jsdelivr.net/npm/jquery@3.8.0/dist/jquery.min.js',
+    'https://cdn.jsdelivr.net/npm/bootstrap@3.4.1/dist/js/bootstrap.min.js',
+    'https://cdn.jsdelivr.net/npm/jquery-validation@1.22.1/dist/jquery.validate.min.js',
+    'https://ajax.aspnetcdn.com/ajax/jquery.validation.unobtrusive/3.2.9/jquery.validate.unobtrusive.min.js',
+  ];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') {
+      consoleErrors.push(message.text());
+    }
+  });
+  page.on('request', request => {
+    const url = request.url();
+    if (/cdn\.jsdelivr\.net|ajax\.aspnetcdn\.com|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+      assetTraffic.push(`request ${url}`);
+    }
+  });
+  page.on('response', response => {
+    const url = response.url();
+    if (/cdn\.jsdelivr\.net|ajax\.aspnetcdn\.com|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+      const headers = response.headers();
+      assetTraffic.push(
+        `response ${response.status()} ${headers['content-length'] ?? 'unknown'} bytes ${url}`,
+      );
+    }
+    if (/^https:\/\/(?:cdn\.jsdelivr\.net|ajax\.aspnetcdn\.com)\//.test(url)) {
+      cdnResponses.set(url, response.status());
+    }
+  });
+  page.on('requestfailed', request => {
+    const url = request.url();
+    if (/cdn\.jsdelivr\.net|ajax\.aspnetcdn\.com|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+      assetTraffic.push(`failed ${request.failure()?.errorText} ${url}`);
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const navigationResponse = await page.goto(`${base}/Students/Create`);
+
+  try {
+    expect([...cdnResponses.keys()].sort()).toEqual(expectedCdnUrls.sort());
+    expect([...cdnResponses.values()]).toEqual(expectedCdnUrls.map(() => 503));
+
+    await expect.poll(() => page.evaluate(() => {
+      type JQueryFallbackSurface = {
+        fn?: { jquery?: string; modal?: unknown };
+        validator?: { unobtrusive?: unknown };
+      };
+      const jquery = (window as Window & { jQuery?: JQueryFallbackSurface }).jQuery;
+      const skipLink = document.querySelector('.skip-link');
+      return {
+        jqueryVersion: jquery?.fn?.jquery,
+        bootstrapModal: typeof jquery?.fn?.modal,
+        validator: typeof jquery?.validator,
+        unobtrusive: typeof jquery?.validator?.unobtrusive,
+        skipLinkPosition: skipLink ? getComputedStyle(skipLink).position : null,
+      };
+    }), { timeout: 10_000 }).toEqual({
+      jqueryVersion: '3.8.0',
+      bootstrapModal: 'function',
+      validator: 'function',
+      unobtrusive: 'object',
+      skipLinkPosition: 'absolute',
+    });
+  } catch (error) {
+    console.error('Production fallback diagnostics:', JSON.stringify({
+      navigationStatus: navigationResponse?.status(),
+      finalUrl: page.url(),
+      pageErrors,
+      consoleErrors,
+      assetTraffic,
+      cdnResponses: [...cdnResponses.entries()],
+      surface: await page.evaluate(() => {
+        const jquery = (window as Window & { jQuery?: { fn?: { jquery?: string } } }).jQuery;
+        const skipLink = document.querySelector('.skip-link');
+        return {
+          jqueryVersion: jquery?.fn?.jquery,
+          skipLinkPosition: skipLink ? getComputedStyle(skipLink).position : null,
+          scripts: [...document.scripts].map(script => ({
+            src: script.src,
+            hasErrorHandler: script.hasAttribute('onerror'),
+          })),
+          stylesheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map(link => ({
+            href: (link as HTMLLinkElement).href,
+          })),
+        };
+      }),
+    }));
+    throw error;
+  }
+
+  await page.getByRole('button', { name: 'Toggle navigation' }).click();
+  const menu = page.locator('.navbar-collapse');
+  await expect(menu).toHaveClass(/\bin\b/);
+  await expect(menu).toBeVisible();
+  expect(pageErrors).toEqual([]);
 });

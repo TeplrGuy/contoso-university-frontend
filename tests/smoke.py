@@ -62,7 +62,7 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
 
-def app_env(api_address, urlapi=None):
+def app_env(api_address, urlapi=None, environment="Development"):
     env = {
         key: value for key, value in os.environ.items()
         if not key.upper().startswith((
@@ -71,7 +71,7 @@ def app_env(api_address, urlapi=None):
         and key.upper() not in {"URLS", "URLAPI", "ALLOWEDHOSTS"}
     }
     env.update(
-        ASPNETCORE_ENVIRONMENT="Development",
+        ASPNETCORE_ENVIRONMENT=environment,
         ASPNETCORE_URLS="http://127.0.0.1:0",
         Api__Address=api_address,
     )
@@ -146,6 +146,12 @@ def main():
     parser = argparse.ArgumentParser(description="Smoke-test the published frontend against a loopback fixture.")
     parser.add_argument("--dotnet", default="dotnet")
     parser.add_argument("--app", type=Path, default=DEFAULT_APP)
+    parser.add_argument(
+        "--environment",
+        choices=("Development", "Production"),
+        default="Development",
+        help="Set the ASP.NET Core environment for the frontend process.",
+    )
     parser.add_argument("--browser", action="store_true", help="Run the Playwright browser checks instead.")
     args = parser.parse_args()
     app = args.app.resolve(strict=True)
@@ -157,14 +163,20 @@ def main():
         thread.start()
         try:
             fixture = f"http://127.0.0.1:{server.server_port}/"
-            with frontend(command, app.parent, app_env(fixture)) as base:
+            with frontend(command, app.parent, app_env(fixture, environment=args.environment)) as base:
                 if args.browser:
                     cli = ROOT / "node_modules" / "@playwright" / "test" / "cli.js"
                     reporter = "dot,junit" if os.environ.get("PLAYWRIGHT_JUNIT_OUTPUT_FILE") else "dot"
                     subprocess.run(
                         ["node", str(cli), "test", "students.spec.ts", "--workers=1",
                          "--global-timeout=90000", "--reporter", reporter],
-                        cwd=ROOT, env=dict(os.environ, CI="true", CONTOSO_TEST_URL=base),
+                        cwd=ROOT,
+                        env=dict(
+                            os.environ,
+                            CI="true",
+                            CONTOSO_TEST_URL=base,
+                            CONTOSO_TEST_ENVIRONMENT=args.environment,
+                        ),
                         check=True, timeout=120,
                     )
                     return
@@ -178,7 +190,11 @@ def main():
                 expect_page(base, "/Students?SearchString=Missing", "No data")
                 expect_page(base, "/Students/Details/7", "Learner")
                 expect_dependency_failure(base, server.api_unavailable)
-            with frontend(command, app.parent, app_env("not-an-address", fixture)) as base:
+            with frontend(
+                command,
+                app.parent,
+                app_env("not-an-address", fixture, environment=args.environment),
+            ) as base:
                 expect_page(base, "/Students", "Fixture")
                 print("PASS URLAPI overrides Api__Address")
         finally:
@@ -191,7 +207,10 @@ def main():
         ("http://127.0.0.1:5081/", "http://127.0.0.1:5081/?unexpected=1", "URLAPI"),
     ):
         result = subprocess.run(
-            command, cwd=app.parent, env=app_env(api_address, urlapi), timeout=20,
+            command,
+            cwd=app.parent,
+            env=app_env(api_address, urlapi, environment=args.environment),
+            timeout=20,
             capture_output=True, text=True,
         )
         if result.returncode == 0 or f"{key} must be an absolute HTTPS URL" not in result.stderr:
