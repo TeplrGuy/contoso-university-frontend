@@ -66,9 +66,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx --no-install playwright install chromium
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run test:browser -- --app (Join-Path $env:BASELINE_OUTPUT 'ContosoUniversity.WebApplication.dll')
+          npm run test:browser -- --app (Join-Path $env:BASELINE_OUTPUT 'ContosoUniversity.WebApplication.dll') --environment Production
           exit $LASTEXITCODE
-        displayName: Verify student search and details in Chromium
+        displayName: Verify student flows and CDN fallbacks in Production Chromium
         env:
           BASELINE_OUTPUT: $(Build.ArtifactStagingDirectory)\frontend
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: $(Agent.TempDirectory)\contoso-students.xml
@@ -80,7 +80,7 @@ jobs:
           testResultsFormat: JUnit
           searchFolder: $(Agent.TempDirectory)
           testResultsFiles: contoso-students.xml
-          testRunTitle: Contoso University Student Records - Chromium
+          testRunTitle: Contoso University Student Records - Production Chromium
           failTaskOnFailedTests: true
           failTaskOnFailureToPublishResults: true
           failTaskOnMissingResultsFile: true

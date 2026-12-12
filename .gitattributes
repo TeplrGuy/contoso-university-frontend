@@ -1,1 +1,8 @@
 .github/workflows/*.lock.yml linguist-generated=true
+
+# Preserve the exact bytes covered by the production CDN SRI hashes on Windows checkouts.
+src/ContosoUniversity.WebApplication/wwwroot/lib/bootstrap/dist/css/bootstrap.min.css -text
+src/ContosoUniversity.WebApplication/wwwroot/lib/jquery/dist/jquery.min.js -text
+src/ContosoUniversity.WebApplication/wwwroot/lib/bootstrap/dist/js/bootstrap.min.js -text
+src/ContosoUniversity.WebApplication/wwwroot/lib/jquery-validation/dist/jquery.validate.min.js -text
+src/ContosoUniversity.WebApplication/wwwroot/lib/jquery-validation-unobtrusive/jquery.validate.unobtrusive.min.js -text whitespace=cr-at-eol
