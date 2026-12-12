@@ -94,3 +94,33 @@ jobs:
       - publish: $(Build.ArtifactStagingDirectory)\frontend
         artifact: frontend-local-baseline-$(Build.BuildId)
         displayName: Publish frontend baseline, not a deployment artifact
+
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          $output = New-Item -ItemType Directory -Path $env:PACKAGE_OUTPUT
+          $archive = Join-Path $output.FullName "frontend-$env:BUILD_BUILDID.zip"
+          [IO.Compression.ZipFile]::CreateFromDirectory($env:BASELINE_OUTPUT, $archive)
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+            foreach ($name in 'ContosoUniversity.WebApplication.dll', 'ContosoUniversity.WebApplication.runtimeconfig.json') {
+              if ($null -eq $zip.GetEntry($name)) { throw "Missing application file at ZIP root: $name" }
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          [ordered]@{
+            application = 'frontend'
+            buildId = $env:BUILD_BUILDID
+            sourceVersion = $env:BUILD_SOURCEVERSION
+            archive = Split-Path -Leaf $archive
+            sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            releaseEligible = $false
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output.FullName 'manifest.json') -Encoding utf8
+        displayName: Verify frontend ZIP and record build provenance
+        env:
+          BASELINE_OUTPUT: $(Build.ArtifactStagingDirectory)\frontend
+          PACKAGE_OUTPUT: $(Build.ArtifactStagingDirectory)\frontend-package-validation
+
+      - publish: $(Build.ArtifactStagingDirectory)\frontend-package-validation
+        artifact: frontend-package-validation-$(Build.BuildId)
+        displayName: Publish frontend packaging validation, not a deployment artifact
