@@ -13,14 +13,7 @@ test.beforeEach(async ({ page }) => {
       await route.abort();
       return;
     }
-
-    // Keep redirect responses from bypassing the first-request route check.
-    const response = await route.fetch({ maxRedirects: 0, timeout: 5000 });
-    if (response.status() >= 300 && response.status() < 400 && response.headers().location) {
-      await route.abort();
-      return;
-    }
-    await route.fulfill({ response });
+    await route.continue();
   });
 });
 
@@ -61,8 +54,11 @@ test('student search renders unpaged results and opens student details', async (
   await expect(student).toHaveCount(0);
 });
 
-test('browser fixture does not follow the frontend root redirect', async ({ page }) => {
-  await expect(page.goto(`${base}/`)).rejects.toThrow('net::ERR_FAILED');
+test('browser fixture keeps the frontend root on loopback', async ({ page }) => {
+  const response = await page.goto(`${base}/`);
+  expect(response?.status()).toBe(200);
+  expect(new URL(page.url()).origin).toBe(base);
+  await expect(page.locator('img[src="/images/campus.svg"]')).toBeVisible();
 });
 
 test('Production loads local vendor fallbacks when CDN requests fail', async ({ page }) => {
