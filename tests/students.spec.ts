@@ -66,8 +66,14 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
   test.skip(process.env.CONTOSO_TEST_ENVIRONMENT !== 'Production', 'Requires the Production asset configuration.');
 
   const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
   const assetTraffic: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') {
+      consoleErrors.push(message.text());
+    }
+  });
   page.on('request', request => {
     const url = request.url();
     if (/cdn\.jsdelivr\.net|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
@@ -77,7 +83,10 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
   page.on('response', response => {
     const url = response.url();
     if (/cdn\.jsdelivr\.net|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
-      assetTraffic.push(`response ${response.status()} ${url}`);
+      const headers = response.headers();
+      assetTraffic.push(
+        `response ${response.status()} ${headers['content-length'] ?? 'unknown'} bytes ${url}`,
+      );
     }
   });
   page.on('requestfailed', request => {
@@ -115,7 +124,24 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
     console.error('Production fallback diagnostics:', JSON.stringify({
       navigationStatus: navigationResponse?.status(),
       finalUrl: page.url(),
+      pageErrors,
+      consoleErrors,
       assetTraffic,
+      surface: await page.evaluate(() => {
+        const jquery = (window as Window & { jQuery?: { fn?: { jquery?: string } } }).jQuery;
+        const skipLink = document.querySelector('.skip-link');
+        return {
+          jqueryVersion: jquery?.fn?.jquery,
+          skipLinkPosition: skipLink ? getComputedStyle(skipLink).position : null,
+          scripts: [...document.scripts].map(script => ({
+            src: script.src,
+            hasErrorHandler: script.hasAttribute('onerror'),
+          })),
+          stylesheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map(link => ({
+            href: (link as HTMLLinkElement).href,
+          })),
+        };
+      }),
     }));
     throw error;
   }
