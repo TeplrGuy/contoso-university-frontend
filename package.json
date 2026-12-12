@@ -1,0 +1,10 @@
+{
+  "name": "contoso-university-frontend-tests",
+  "private": true,
+  "scripts": {
+    "test:browser": "python -B tests/smoke.py --browser"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.0"
+  }
+}

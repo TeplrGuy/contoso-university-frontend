@@ -1,0 +1,21 @@
+bin/
+obj/
+artifacts/
+TestResults/
+.vs/
+*.user
+.env
+.env.*
+__pycache__/
+node_modules/
+test-results/
+
+# Compiled agentic workflows are local drafts until their activation review.
+/.github/workflows/
+
+# Reference assets with unverified redistribution rights.
+/src/ContosoUniversity.WebApplication/wwwroot/images/Contoso.jpg
+/src/ContosoUniversity.WebApplication/wwwroot/images/Contoso_CAI.jpg
+/src/ContosoUniversity.WebApplication/wwwroot/images/banner[123].svg
+/src/ContosoUniversity.WebApplication/wwwroot/favicon.ico
+/src/ContosoUniversity.WebApplication/wwwroot/lib/bootstrap/dist/fonts/

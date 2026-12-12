@@ -1,0 +1,205 @@
+import argparse
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+from queue import Empty, Queue
+import re
+import subprocess
+from threading import Event, Thread
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, build_opener
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_APP = (
+    ROOT / "src" / "ContosoUniversity.WebApplication" / "bin" / "Release"
+    / "net6.0" / "publish" / "ContosoUniversity.WebApplication.dll"
+)
+CLIENT = build_opener(ProxyHandler({}))
+STUDENT = {
+    "id": 7,
+    "firstName": "Fixture",
+    "lastName": "Learner",
+    "enrollmentDate": "2024-01-02T00:00:00",
+    "courses": [],
+}
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path in {"/api/Students?page=1", "/api/Students?page=2"}:
+            if self.server.api_unavailable.is_set():
+                self.send_error(503, "fixture-private-error-detail")
+                return
+            data = {
+                "count": 2,
+                "pages": 2,
+                "currentPage": 2 if self.path.endswith("page=2") else 1,
+                "students": [STUDENT],
+            }
+        elif self.path in {"/api/Students/Search?name=Learner", "/api/Students/Search?name=Missing"}:
+            data = {
+                "count": 0,
+                "pages": 0,
+                "currentPage": 0,
+                "students": [STUDENT] if self.path.endswith("=Learner") else [],
+            }
+        elif self.path == "/api/Students/7":
+            data = STUDENT
+        else:
+            self.send_error(404)
+            return
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def app_env(api_address, urlapi=None):
+    env = {
+        key: value for key, value in os.environ.items()
+        if not key.upper().startswith((
+            "ASPNETCORE_", "DOTNET_", "KESTREL__", "KESTREL:", "API__", "API:",
+        ))
+        and key.upper() not in {"URLS", "URLAPI", "ALLOWEDHOSTS"}
+    }
+    env.update(
+        ASPNETCORE_ENVIRONMENT="Development",
+        ASPNETCORE_URLS="http://127.0.0.1:0",
+        Api__Address=api_address,
+    )
+    if urlapi is not None:
+        env["URLAPI"] = urlapi
+    return env
+
+
+@contextmanager
+def frontend(command, cwd, env):
+    with subprocess.Popen(
+        command, cwd=cwd, env=env, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True,
+    ) as process:
+        output = Queue()
+
+        def capture():
+            for line in process.stdout:
+                output.put(line)
+            output.put(None)
+
+        reader = Thread(target=capture, daemon=True)
+        reader.start()
+        try:
+            for line in iter(lambda: output.get(timeout=20), None):
+                listening = re.search(r"Now listening on: (http://127\.0\.0\.1:\d+)", line)
+                if listening:
+                    yield listening[1]
+                    return
+            raise AssertionError(f"Frontend exited before binding: {process.wait(timeout=5)}")
+        except Empty as error:
+            raise AssertionError("Frontend did not report its loopback listener within 20 seconds") from error
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=10)
+            reader.join(timeout=5)
+
+
+def expect_page(base, path, marker):
+    with CLIENT.open(base + path, timeout=5) as response:
+        if response.status != 200 or marker not in response.read().decode("utf-8"):
+            raise AssertionError(f"Unexpected response for {path}")
+    print(f"PASS {path}")
+
+
+def expect_dependency_failure(base, unavailable):
+    unavailable.set()
+    try:
+        try:
+            response = CLIENT.open(base + "/Students", timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            page = response.read().decode("utf-8")
+            if (
+                response.status != 500
+                or "An error occurred while processing your request." not in page
+                or "<p>No data</p>" in page
+                or "fixture-private-error-detail" in page
+                or "HttpRequestException" in page
+            ):
+                raise AssertionError("API outage did not return the frontend's generic error page")
+        expect_page(base, "/health", "Healthy")
+    finally:
+        unavailable.clear()
+    expect_page(base, "/Students", "Fixture")
+    print("PASS API 503 surfaces as an error and recovers without a frontend restart")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Smoke-test the published frontend against a loopback fixture.")
+    parser.add_argument("--dotnet", default="dotnet")
+    parser.add_argument("--app", type=Path, default=DEFAULT_APP)
+    parser.add_argument("--browser", action="store_true", help="Run the Playwright browser checks instead.")
+    args = parser.parse_args()
+    app = args.app.resolve(strict=True)
+    command = [args.dotnet, str(app)]
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        server.api_unavailable = Event()
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            fixture = f"http://127.0.0.1:{server.server_port}/"
+            with frontend(command, app.parent, app_env(fixture)) as base:
+                if args.browser:
+                    cli = ROOT / "node_modules" / "@playwright" / "test" / "cli.js"
+                    reporter = "dot,junit" if os.environ.get("PLAYWRIGHT_JUNIT_OUTPUT_FILE") else "dot"
+                    subprocess.run(
+                        ["node", str(cli), "test", "students.spec.ts", "--workers=1",
+                         "--global-timeout=90000", "--reporter", reporter],
+                        cwd=ROOT, env=dict(os.environ, CI="true", CONTOSO_TEST_URL=base),
+                        check=True, timeout=120,
+                    )
+                    return
+                expect_page(base, "/health", "Healthy")
+                expect_page(base, "/", 'src="/images/campus.svg"')
+                expect_page(base, "/images/campus.svg", "<svg")
+                expect_page(base, "/images/university-icon.svg", "<svg")
+                expect_page(base, "/Students", "Fixture")
+                expect_page(base, "/Students?PageNumber=2", "Page 2 of 2")
+                expect_page(base, "/Students?SearchString=Learner", "Fixture")
+                expect_page(base, "/Students?SearchString=Missing", "No data")
+                expect_page(base, "/Students/Details/7", "Learner")
+                expect_dependency_failure(base, server.api_unavailable)
+            with frontend(command, app.parent, app_env("not-an-address", fixture)) as base:
+                expect_page(base, "/Students", "Fixture")
+                print("PASS URLAPI overrides Api__Address")
+        finally:
+            server.shutdown()
+            thread.join()
+
+    for api_address, urlapi, key in (
+        ("relative/path", None, "Api:Address (Api__Address)"),
+        ("http://example.invalid/", None, "Api:Address (Api__Address)"),
+        ("http://127.0.0.1:5081/", "http://127.0.0.1:5081/?unexpected=1", "URLAPI"),
+    ):
+        result = subprocess.run(
+            command, cwd=app.parent, env=app_env(api_address, urlapi), timeout=20,
+            capture_output=True, text=True,
+        )
+        if result.returncode == 0 or f"{key} must be an absolute HTTPS URL" not in result.stderr:
+            raise AssertionError(f"Expected startup validation to reject {key}; exit code {result.returncode}")
+        if (urlapi or api_address) in result.stderr:
+            raise AssertionError("Startup validation echoed the configured value")
+        print(f"PASS startup rejects invalid {key}")
+
+
+if __name__ == "__main__":
+    main()
