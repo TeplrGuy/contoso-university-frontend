@@ -65,8 +65,10 @@ in-memory loopback HTTP fixture; do not connect to shared environments.
 
 Add exactly one meaningful behavior check in `tests/smoke.py`. Do not change
 application code, dependencies, fixtures to force success or existing
-assertions. Only use the declared local command `python -B tests/smoke.py` to
-validate the patch, and inspect `git diff` to verify its scope. If it passes,
+assertions. To validate the patch, submit exactly `python -B tests/smoke.py`
+as a standalone shell call. Do not add a timeout wrapper, command chaining,
+redirections, or toolchain probes. Use the result from that call and inspect
+the scope with a separate `git diff` call. If validation passes,
 request one staged draft PR preview with the exact command and observed result.
 The agent's report is not an independent test result. Report any existing
 `AB#` traceability as context; never create or change Boards work. Emit `noop`
