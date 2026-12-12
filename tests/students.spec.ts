@@ -66,31 +66,59 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
   test.skip(process.env.CONTOSO_TEST_ENVIRONMENT !== 'Production', 'Requires the Production asset configuration.');
 
   const pageErrors: string[] = [];
+  const assetTraffic: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${base}/Students/Create`);
-
-  await expect.poll(() => page.evaluate(() => {
-    type JQueryFallbackSurface = {
-      fn?: { jquery?: string; modal?: unknown };
-      validator?: { unobtrusive?: unknown };
-    };
-    const jquery = (window as Window & { jQuery?: JQueryFallbackSurface }).jQuery;
-    const skipLink = document.querySelector('.skip-link');
-    return {
-      jqueryVersion: jquery?.fn?.jquery,
-      bootstrapModal: typeof jquery?.fn?.modal,
-      validator: typeof jquery?.validator,
-      unobtrusive: typeof jquery?.validator?.unobtrusive,
-      skipLinkPosition: skipLink ? getComputedStyle(skipLink).position : null,
-    };
-  }), { timeout: 10_000 }).toEqual({
-    jqueryVersion: '3.8.0',
-    bootstrapModal: 'function',
-    validator: 'function',
-    unobtrusive: 'object',
-    skipLinkPosition: 'absolute',
+  page.on('request', request => {
+    const url = request.url();
+    if (/cdn\.jsdelivr\.net|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+      assetTraffic.push(`request ${url}`);
+    }
   });
+  page.on('response', response => {
+    const url = response.url();
+    if (/cdn\.jsdelivr\.net|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+      assetTraffic.push(`response ${response.status()} ${url}`);
+    }
+  });
+  page.on('requestfailed', request => {
+    const url = request.url();
+    if (/cdn\.jsdelivr\.net|\/lib\/(jquery|bootstrap)|\/css\/site\.min\.css/.test(url)) {
+      assetTraffic.push(`failed ${request.failure()?.errorText} ${url}`);
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const navigationResponse = await page.goto(`${base}/Students/Create`);
+
+  try {
+    await expect.poll(() => page.evaluate(() => {
+      type JQueryFallbackSurface = {
+        fn?: { jquery?: string; modal?: unknown };
+        validator?: { unobtrusive?: unknown };
+      };
+      const jquery = (window as Window & { jQuery?: JQueryFallbackSurface }).jQuery;
+      const skipLink = document.querySelector('.skip-link');
+      return {
+        jqueryVersion: jquery?.fn?.jquery,
+        bootstrapModal: typeof jquery?.fn?.modal,
+        validator: typeof jquery?.validator,
+        unobtrusive: typeof jquery?.validator?.unobtrusive,
+        skipLinkPosition: skipLink ? getComputedStyle(skipLink).position : null,
+      };
+    }), { timeout: 10_000 }).toEqual({
+      jqueryVersion: '3.8.0',
+      bootstrapModal: 'function',
+      validator: 'function',
+      unobtrusive: 'object',
+      skipLinkPosition: 'absolute',
+    });
+  } catch (error) {
+    console.error('Production fallback diagnostics:', JSON.stringify({
+      navigationStatus: navigationResponse?.status(),
+      finalUrl: page.url(),
+      assetTraffic,
+    }));
+    throw error;
+  }
 
   await page.getByRole('button', { name: 'Toggle navigation' }).click();
   await expect(page.locator('.navbar-collapse')).toHaveClass(/in/);
