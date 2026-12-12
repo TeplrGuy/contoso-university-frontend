@@ -69,7 +69,7 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${base}/Students/Create`);
 
-  const runtime = await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     type JQueryFallbackSurface = {
       fn?: { jquery?: string; modal?: unknown };
       validator?: { unobtrusive?: unknown };
@@ -83,9 +83,7 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
       unobtrusive: typeof jquery?.validator?.unobtrusive,
       skipLinkPosition: skipLink ? getComputedStyle(skipLink).position : null,
     };
-  });
-
-  expect(runtime).toEqual({
+  }), { timeout: 10_000 }).toEqual({
     jqueryVersion: '3.8.0',
     bootstrapModal: 'function',
     validator: 'function',
