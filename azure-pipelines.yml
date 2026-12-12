@@ -43,6 +43,11 @@ jobs:
           version: '24.x'
 
       - pwsh: |
+          npm audit --audit-level=high --registry=https://registry.npmjs.org/ --fetch-retries=1 --fetch-timeout=30000
+          exit $LASTEXITCODE
+        displayName: Audit locked npm dependencies
+
+      - pwsh: |
           $project = '.\src\ContosoUniversity.WebApplication\ContosoUniversity.WebApplication.csproj'
           dotnet restore $project --configfile .\build\nuget-audit.config --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=high '-p:WarningsAsErrors=NU1900%3BNU1903%3BNU1904%3BNU1905'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
