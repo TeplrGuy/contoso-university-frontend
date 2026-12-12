@@ -4,13 +4,14 @@ const base = process.env.CONTOSO_TEST_URL;
 if (!base || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) {
   throw new Error('Run npm run test:browser to start the loopback frontend and fixture.');
 }
+const applicationOrigin = new URL(base).origin;
 
 test.use({ serviceWorkers: 'block' });
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/*', async route => {
-    if (new URL(route.request().url()).origin !== base) {
-      await route.abort();
+    if (new URL(route.request().url()).origin !== applicationOrigin) {
+      await route.fulfill({ status: 503, contentType: 'text/plain', body: 'CDN unavailable' });
       return;
     }
     await route.continue();
