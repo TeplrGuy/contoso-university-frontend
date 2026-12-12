@@ -37,3 +37,4 @@ try {
     Pop-Location
     $fixture.Delete($true)
 }
+exit 0
