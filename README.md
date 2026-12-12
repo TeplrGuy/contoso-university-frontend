@@ -78,6 +78,13 @@ publication failures fail the job.
   health. The Release build's `NETSDK1138` warning is expected: .NET 6 is out of
   support. Local smoke readiness is not deployment approval.
 
+## CI packaging validation
+
+Successful Azure Pipelines validation publishes `frontend-package-validation-<build-id>`
+with a flat ZIP of the tested publish output and a `manifest.json` containing
+the source commit, build ID, and ZIP SHA-256. The manifest marks the artifact
+as ineligible for deployment. Retrieve it by the exact build ID, not `latest`.
+
 ## Source and notices
 
 Adapted from [Gibs's MIT-licensed source at `0716ee7`](https://github.com/TeplrGuy/app-dotnet-azsql-appsvc/tree/0716ee7262eff2c268ebb72097ceb93e0fc83536).
