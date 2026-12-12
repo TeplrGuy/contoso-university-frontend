@@ -15,7 +15,7 @@ from urllib.request import ProxyHandler, build_opener
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_APP = (
     ROOT / "src" / "ContosoUniversity.WebApplication" / "bin" / "Release"
-    / "net6.0" / "publish" / "ContosoUniversity.WebApplication.dll"
+    / "net10.0" / "publish" / "ContosoUniversity.WebApplication.dll"
 )
 CLIENT = build_opener(ProxyHandler({}))
 STUDENT = {

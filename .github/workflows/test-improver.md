@@ -21,9 +21,7 @@ network: {}
 steps:
   - uses: actions/setup-dotnet@2016bd2012dba4e32de620c46fe006a3ac9f0602 # v5.0.1
     with:
-      dotnet-version: |
-        6.0.428
-        10.0.405
+      dotnet-version: '10.0.405'
   - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
     with:
       python-version: '3.12'

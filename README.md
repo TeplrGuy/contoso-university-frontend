@@ -10,9 +10,8 @@ it does not assert backend or database readiness.
 
 Run these commands from the repository root in PowerShell. Installations are not
 part of this workflow. The repository pins .NET SDK `10.0.405` for the local
-build; upstream pinned `6.0.300` with `latestFeature` roll-forward. The target
-remains `net6.0`, and running the publish output requires the .NET and ASP.NET
-Core 6.0 runtimes (verified with `6.0.36`).
+build. The frontend targets `net10.0`, and running the framework-dependent
+publish output requires the .NET and ASP.NET Core 10 runtimes.
 
 ```powershell
 dotnet --version
@@ -24,7 +23,7 @@ $env:ASPNETCORE_URLS = 'http://127.0.0.1:5080'
 $env:Api__Address = 'http://127.0.0.1:5081/' # Use the running backend's loopback URL.
 Remove-Item Env:\URLAPI -ErrorAction SilentlyContinue
 
-Push-Location .\src\ContosoUniversity.WebApplication\bin\Release\net6.0\publish
+Push-Location .\src\ContosoUniversity.WebApplication\bin\Release\net10.0\publish
 try {
     dotnet .\ContosoUniversity.WebApplication.dll
 } finally {
@@ -75,8 +74,7 @@ publication failures fail the job.
   `Development`; the documented plaintext listener is for loopback testing only.
 - The split does not include upstream telemetry, launch profiles, deployment
   settings or the unused sample controller that reported synthetic database
-  health. The Release build's `NETSDK1138` warning is expected: .NET 6 is out of
-  support. Local smoke readiness is not deployment approval.
+  health. Local smoke readiness is not deployment approval.
 
 ## Source and notices
 
