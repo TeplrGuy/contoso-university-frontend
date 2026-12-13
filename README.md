@@ -7,7 +7,7 @@ pagination contract are preserved. `GET /health` checks frontend liveness only;
 it does not assert backend or database readiness. `GET /health/ready` checks
 the configured backend's relative `health/ready` endpoint: it returns 200 only
 when the backend returns 200, otherwise 503, including on timeout or redirect.
-The check times out after two seconds, does not follow redirects or expose
+The check times out after six seconds, does not follow redirects or expose
 backend response details, and sends `Cache-Control: no-store`. This reflects
 the backend's readiness contract, not an end-to-end user journey.
 

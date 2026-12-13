@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Net;
 using System.Net.Http;
@@ -32,7 +33,7 @@ builder.Services.AddHttpClient("client", client => client.BaseAddress = apiAddre
 builder.Services.AddHttpClient("readiness", client =>
 {
     client.BaseAddress = apiAddress;
-    client.Timeout = TimeSpan.FromSeconds(2);
+    client.Timeout = TimeSpan.FromSeconds(6);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
 {
     AllowAutoRedirect = false,
@@ -63,16 +64,22 @@ app.MapGet("/health/ready", async (IHttpClientFactory clients, HttpContext conte
     {
         using var response = await clients.CreateClient("readiness").GetAsync(
             "health/ready", HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
-        return response.StatusCode == HttpStatusCode.OK
-            ? Results.Ok()
-            : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (response.StatusCode == HttpStatusCode.OK)
+        {
+            return Results.Ok();
+        }
+
+        app.Logger.LogWarning("Backend readiness returned status {StatusCode}", (int)response.StatusCode);
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
     catch (HttpRequestException)
     {
+        app.Logger.LogWarning("Backend readiness request failed");
         return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
-    catch (OperationCanceledException)
+    catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
     {
+        app.Logger.LogWarning("Backend readiness request timed out");
         return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
 });

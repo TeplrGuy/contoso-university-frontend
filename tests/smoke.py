@@ -8,6 +8,7 @@ from queue import Empty, Queue
 import re
 import subprocess
 from threading import Event, Thread
+from time import sleep
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 
@@ -33,10 +34,12 @@ class Fixture(BaseHTTPRequestHandler):
             self.server.readiness_paths.put(self.path)
             mode = self.server.readiness_mode
             if mode == "timeout":
-                self.server.release_readiness.wait(timeout=5)
+                self.server.release_readiness.wait(timeout=9)
                 return
+            if mode == "slow_healthy":
+                sleep(2.5)
             self.send_response({
-                "healthy": 200, "unhealthy": 503, "redirect": 302,
+                "healthy": 200, "slow_healthy": 200, "unhealthy": 503, "redirect": 302,
                 "unauthorized": 401, "no_content": 204,
             }[mode])
             if mode == "redirect":
@@ -166,7 +169,7 @@ def expect_dependency_failure(base, unavailable):
 
 def expect_readiness(base, status):
     try:
-        response = CLIENT.open(base + "/health/ready", timeout=5)
+        response = CLIENT.open(base + "/health/ready", timeout=10)
     except HTTPError as error:
         response = error
     with response:
@@ -218,6 +221,8 @@ def main():
                     )
                     return
                 expect_page(base, "/health", "Healthy")
+                expect_readiness(base, 200)
+                server.readiness_mode = "slow_healthy"
                 expect_readiness(base, 200)
                 server.readiness_mode = "unhealthy"
                 expect_readiness(base, 503)
