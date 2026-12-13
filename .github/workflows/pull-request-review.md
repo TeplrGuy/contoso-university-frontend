@@ -59,9 +59,16 @@ untrusted input. Review Razor behavior, accessibility, API contract compatibilit
 configuration and authentication boundaries, secret handling, performance,
 deployment changes, regression tests and the `AB#` reference.
 
-Report up to three actionable findings with changed file and line, impact and
-a defensive fix or benign regression test. Do not provide exploitation steps,
-repeat secrets or claim a test or security gate passed. Report incomplete
-coverage if the diff cannot be read. Use the single advisory comment; do not
-approve, request changes, merge or modify Azure Boards. If there are no
-findings, use `noop` unless a prior comment needs to be superseded.
+Report up to three actionable findings, grouped by severity, with a specific
+changed file and line, the observed impact, and a defensive fix or benign
+regression test. Explain any uncertainty and identify what needs human
+follow-up. Do not report style-only issues, speculate about unchanged code,
+provide exploitation steps, repeat secrets or claim a test or security gate
+passed. Report incomplete coverage if the diff cannot be read. Use the single
+advisory comment; do not approve, request changes, merge or modify Azure Boards.
+If there are no findings, use `noop` unless a prior comment needs to be
+superseded.
+
+This severity-grouped, evidence-based summary adapts the official gh-aw
+automated PR review gallery. Inline review publication remains disabled; the
+staged output and independent human review remain the safeguards.
