@@ -4,7 +4,12 @@ The ASP.NET Core Razor Pages frontend calls the Contoso University Backend over
 HTTP. It has no project reference to the backend and does not connect to a
 database. The existing Razor Pages and backend route and
 pagination contract are preserved. `GET /health` checks frontend liveness only;
-it does not assert backend or database readiness.
+it does not assert backend or database readiness. `GET /health/ready` checks
+the configured backend's relative `health/ready` endpoint: it returns 200 only
+when the backend returns 200, otherwise 503, including on timeout or redirect.
+The check times out after six seconds, does not follow redirects or expose
+backend response details, and sends `Cache-Control: no-store`. This reflects
+the backend's readiness contract, not an end-to-end user journey.
 
 ## Build and run locally
 
@@ -44,6 +49,8 @@ returns its generic error page (not an empty result), remains live, and serves
 student data again without a restart once the fixture recovers. This loopback
 test does not replace integration with the real backend or hosted resilience
 testing.
+The smoke check also exercises backend readiness, failures, redirect rejection,
+timeout, recovery and an API path prefix; `/health` remains a liveness check.
 
 For the browser regression test, use Node.js and Python with the same published
 app. The test verifies keyboard navigation past the header, the named search
