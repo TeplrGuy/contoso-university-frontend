@@ -100,6 +100,21 @@ not make the package eligible for deployment.
 Run the verifier's focused tests with
 `python -m unittest discover -s tests -p test_verify_package.py -v`.
 
+## Bounded repository automation
+
+Issue triage may publish one replaceable advisory comment on the triggering
+issue, only for trusted human senders. The maintainer-dispatched test improver
+runs from `main` and may open one draft PR changing only `tests/smoke.py`,
+after running the existing smoke command. Both retain read-only agent jobs,
+threat detection and their existing AI-credit/time limits. They cannot merge,
+deploy or update Azure Boards; Boards remains authoritative for acceptance.
+The separately dispatched PR-review workflow remains preview-only while its
+diff integrity restriction is unresolved. Native automatic Copilot review is
+advisory and does not replace required human approval or Azure Pipelines CI.
+Only synthetic, non-sensitive repository context is permitted; never include
+secrets or customer data. A successful agent job is not proof of a published
+comment, a created PR or passing independent tests: inspect the actual output.
+
 ## Source and notices
 
 Adapted from [Gibs's MIT-licensed source at `0716ee7`](https://github.com/TeplrGuy/app-dotnet-azsql-appsvc/tree/0716ee7262eff2c268ebb72097ceb93e0fc83536).
