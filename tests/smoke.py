@@ -167,6 +167,17 @@ def expect_dependency_failure(base, unavailable):
     print("PASS API 503 surfaces as an error and recovers without a frontend restart")
 
 
+def expect_not_found(base, path):
+    try:
+        response = CLIENT.open(base + path, timeout=5)
+    except HTTPError as error:
+        response = error
+    with response:
+        if response.status != 404:
+            raise AssertionError(f"Expected 404 for {path}, got {response.status}")
+    print(f"PASS {path} returns 404 without an id")
+
+
 def expect_readiness(base, status):
     try:
         response = CLIENT.open(base + "/health/ready", timeout=10)
@@ -248,6 +259,7 @@ def main():
                 expect_page(base, "/Students?SearchString=Learner", "Fixture")
                 expect_page(base, "/Students?SearchString=Missing", "No data")
                 expect_page(base, "/Students/Details/7", "Learner")
+                expect_not_found(base, "/Students/Details")
                 expect_dependency_failure(base, server.api_unavailable)
             with frontend(
                 command,
