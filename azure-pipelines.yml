@@ -86,6 +86,11 @@ jobs:
           failTaskOnMissingResultsFile: true
           publishRunAttachments: false
 
+      - pwsh: |
+          .\tests\dependency-audit-failure-checks.ps1
+          exit 0
+        displayName: Verify unavailable advisory data fails both audits
+
       - publish: $(Build.ArtifactStagingDirectory)\frontend
         artifact: frontend-local-baseline-$(Build.BuildId)
         displayName: Publish frontend baseline, not a deployment artifact
