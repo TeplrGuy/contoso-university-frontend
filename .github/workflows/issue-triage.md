@@ -64,6 +64,10 @@ or priority, demand an exact test count when acceptance is outcome-based, or
 treat explicitly optional checks as blockers. If required criteria are already
 clear, say so; put optional suggestions separately and mark them non-blocking.
 Previous advisory comments are not authoritative acceptance criteria.
+Do not make blanket claims about what a coding agent can or cannot do. When
+its access or tools are not verified, say that capabilities depend on its
+configuration and approvals; distinguish this triage workflow's own restrictions
+from those of other agents.
 
 Report at most three useful candidate matches by issue number with a specific
 reason, distinguishing a likely duplicate from merely related work. Do not
