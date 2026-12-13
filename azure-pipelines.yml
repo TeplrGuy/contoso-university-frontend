@@ -91,6 +91,11 @@ jobs:
         displayName: Publish frontend baseline, not a deployment artifact
 
       - pwsh: |
+          python -m unittest discover -s tests -p test_verify_package.py -v
+          exit $LASTEXITCODE
+        displayName: Test frontend package integrity verifier
+
+      - pwsh: |
           $ErrorActionPreference = 'Stop'
           $output = New-Item -ItemType Directory -Path $env:PACKAGE_OUTPUT
           $archive = Join-Path $output.FullName "frontend-$env:BUILD_BUILDID.zip"
@@ -103,6 +108,8 @@ jobs:
           } finally {
             $zip.Dispose()
           }
+          python .\build\verify_package.py --archive $archive --publish-directory $env:BASELINE_OUTPUT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [ordered]@{
             application = 'frontend'
             buildId = $env:BUILD_BUILDID
