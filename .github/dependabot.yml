@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '07:00'
+      timezone: America/New_York
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+
+  - package-ecosystem: nuget
+    directory: /src/ContosoUniversity.WebApplication
+    schedule:
+      interval: weekly
+      day: monday
+      time: '07:15'
+      timezone: America/New_York
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    labels: [dependencies]
