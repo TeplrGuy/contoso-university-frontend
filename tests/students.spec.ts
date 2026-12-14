@@ -34,7 +34,14 @@ test('student search renders unpaged results and opens student details', async (
   await page.keyboard.press('Enter');
   await expect(main).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(main.getByRole('link', { name: 'Create New' })).toBeFocused();
+  if (process.env.CONTOSO_TEST_ENVIRONMENT === 'Development') {
+    await expect(main.getByRole('link', { name: 'Create New' })).toBeFocused();
+  } else {
+    await expect(main.getByRole('textbox', { name: 'Find by name:', exact: true })).toBeFocused();
+    await expect(main.getByRole('link', { name: 'Create New' })).toHaveCount(0);
+    await expect(main.getByRole('link', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect(main.getByRole('link', { name: 'Delete', exact: true })).toHaveCount(0);
+  }
   await expect(page.getByRole('link', { name: 'Next', exact: true })).toBeVisible();
 
   const search = main.getByRole('textbox', { name: 'Find by name:', exact: true });
@@ -84,8 +91,6 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
     'https://cdn.jsdelivr.net/npm/bootstrap@3.4.1/dist/css/bootstrap.min.css',
     'https://cdn.jsdelivr.net/npm/jquery@3.8.0/dist/jquery.min.js',
     'https://cdn.jsdelivr.net/npm/bootstrap@3.4.1/dist/js/bootstrap.min.js',
-    'https://cdn.jsdelivr.net/npm/jquery-validation@1.22.1/dist/jquery.validate.min.js',
-    'https://ajax.aspnetcdn.com/ajax/jquery.validation.unobtrusive/3.2.9/jquery.validate.unobtrusive.min.js',
   ];
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('console', message => {
@@ -118,7 +123,7 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
     }
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  const navigationResponse = await page.goto(`${base}/Students/Create`);
+  const navigationResponse = await page.goto(`${base}/Students`);
 
   try {
     expect([...cdnResponses.keys()].sort()).toEqual(expectedCdnUrls.sort());
@@ -141,8 +146,8 @@ test('Production loads local vendor fallbacks when CDN requests fail', async ({ 
     }), { timeout: 10_000 }).toEqual({
       jqueryVersion: '3.8.0',
       bootstrapModal: 'function',
-      validator: 'function',
-      unobtrusive: 'object',
+      validator: 'undefined',
+      unobtrusive: 'undefined',
       skipLinkPosition: 'absolute',
     });
   } catch (error) {
