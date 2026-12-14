@@ -4,7 +4,12 @@ The ASP.NET Core Razor Pages frontend calls the Contoso University Backend over
 HTTP. It has no project reference to the backend and does not connect to a
 database. The existing Razor Pages and backend route and
 pagination contract are preserved. `GET /health` checks frontend liveness only;
-it does not assert backend or database readiness.
+it does not assert backend or database readiness. `GET /health/ready` checks
+the configured backend's relative `health/ready` endpoint: it returns 200 only
+when the backend returns 200, otherwise 503, including on timeout or redirect.
+The check times out after six seconds, does not follow redirects or expose
+backend response details, and sends `Cache-Control: no-store`. This reflects
+the backend's readiness contract, not an end-to-end user journey.
 
 ## Build and run locally
 
@@ -43,6 +48,8 @@ returns its generic error page (not an empty result), remains live, and serves
 student data again without a restart once the fixture recovers. This loopback
 test does not replace integration with the real backend or hosted resilience
 testing.
+The smoke check also exercises backend readiness, failures, redirect rejection,
+timeout, recovery and an API path prefix; `/health` remains a liveness check.
 
 For the browser regression test, use Node.js and Python with the same published
 app. The test verifies keyboard navigation past the header, the named search
@@ -75,6 +82,36 @@ publication failures fail the job.
 - The split does not include upstream telemetry, launch profiles, deployment
   settings or the unused sample controller that reported synthetic database
   health. Local smoke readiness is not deployment approval.
+
+## CI packaging validation
+
+Successful Azure Pipelines validation publishes `frontend-package-validation-<build-id>`
+with a flat ZIP of the tested publish output and a `manifest.json` containing
+the source commit, build ID, and ZIP SHA-256. The manifest marks the artifact
+as ineligible for deployment. Retrieve it by the exact build ID, not `latest`.
+Before writing the manifest, CI compares every ZIP file with the tested publish
+output by SHA-256 without extracting it and rejects missing, extra, duplicate,
+unsafe, linked, or altered entries. This integrity check is not independent
+authentication of the build, source, branch checks, or approvals, and it does
+not make the package eligible for deployment.
+
+Run the verifier's focused tests with
+`python -m unittest discover -s tests -p test_verify_package.py -v`.
+
+## Bounded repository automation
+
+Issue triage may publish one replaceable advisory comment on the triggering
+issue, only for trusted human senders. The maintainer-dispatched test improver
+runs from `main` and may open one draft PR changing only `tests/smoke.py`,
+after running the existing smoke command. Both retain read-only agent jobs,
+threat detection and their existing AI-credit/time limits. They cannot merge,
+deploy or update Azure Boards; Boards remains authoritative for acceptance.
+The separately dispatched PR-review workflow remains preview-only while its
+diff integrity restriction is unresolved. Native automatic Copilot review is
+advisory and does not replace required human approval or Azure Pipelines CI.
+Only synthetic, non-sensitive repository context is permitted; never include
+secrets or customer data. A successful agent job is not proof of a published
+comment, a created PR or passing independent tests: inspect the actual output.
 
 ## Source and notices
 

@@ -37,8 +37,15 @@ jobs:
           version: '24.x'
 
       - pwsh: |
+          npm audit --audit-level=high --registry=https://registry.npmjs.org/ --fetch-retries=1 --fetch-timeout=30000
+          exit $LASTEXITCODE
+        displayName: Audit locked npm dependencies
+
+      - pwsh: |
           $project = '.\src\ContosoUniversity.WebApplication\ContosoUniversity.WebApplication.csproj'
-          dotnet build $project -c Release
+          dotnet restore $project --configfile .\build\nuget-audit.config --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=high '-p:WarningsAsErrors=NU1900%3BNU1903%3BNU1904%3BNU1905'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build $project -c Release --no-restore
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet publish $project -c Release --no-build -o $env:BASELINE_OUTPUT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -53,9 +60,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx --no-install playwright install chromium
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run test:browser -- --app (Join-Path $env:BASELINE_OUTPUT 'ContosoUniversity.WebApplication.dll')
+          npm run test:browser -- --app (Join-Path $env:BASELINE_OUTPUT 'ContosoUniversity.WebApplication.dll') --environment Production
           exit $LASTEXITCODE
-        displayName: Verify student search and details in Chromium
+        displayName: Verify student flows and CDN fallbacks in Production Chromium
         env:
           BASELINE_OUTPUT: $(Build.ArtifactStagingDirectory)\frontend
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: $(Agent.TempDirectory)\contoso-students.xml
@@ -67,12 +74,54 @@ jobs:
           testResultsFormat: JUnit
           searchFolder: $(Agent.TempDirectory)
           testResultsFiles: contoso-students.xml
-          testRunTitle: Contoso University Student Records - Chromium
+          testRunTitle: Contoso University Student Records - Production Chromium
           failTaskOnFailedTests: true
           failTaskOnFailureToPublishResults: true
           failTaskOnMissingResultsFile: true
           publishRunAttachments: false
 
+      - pwsh: |
+          .\tests\dependency-audit-failure-checks.ps1
+          exit 0
+        displayName: Verify unavailable advisory data fails both audits
+
       - publish: $(Build.ArtifactStagingDirectory)\frontend
         artifact: frontend-local-baseline-$(Build.BuildId)
         displayName: Publish frontend baseline, not a deployment artifact
+
+      - pwsh: |
+          python -m unittest discover -s tests -p test_verify_package.py -v
+          exit $LASTEXITCODE
+        displayName: Test frontend package integrity verifier
+
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          $output = New-Item -ItemType Directory -Path $env:PACKAGE_OUTPUT
+          $archive = Join-Path $output.FullName "frontend-$env:BUILD_BUILDID.zip"
+          [IO.Compression.ZipFile]::CreateFromDirectory($env:BASELINE_OUTPUT, $archive)
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+            foreach ($name in 'ContosoUniversity.WebApplication.dll', 'ContosoUniversity.WebApplication.runtimeconfig.json') {
+              if ($null -eq $zip.GetEntry($name)) { throw "Missing application file at ZIP root: $name" }
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          python .\build\verify_package.py --archive $archive --publish-directory $env:BASELINE_OUTPUT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [ordered]@{
+            application = 'frontend'
+            buildId = $env:BUILD_BUILDID
+            sourceVersion = $env:BUILD_SOURCEVERSION
+            archive = Split-Path -Leaf $archive
+            sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            releaseEligible = $false
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output.FullName 'manifest.json') -Encoding utf8
+        displayName: Verify frontend ZIP and record build provenance
+        env:
+          BASELINE_OUTPUT: $(Build.ArtifactStagingDirectory)\frontend
+          PACKAGE_OUTPUT: $(Build.ArtifactStagingDirectory)\frontend-package-validation
+
+      - publish: $(Build.ArtifactStagingDirectory)\frontend-package-validation
+        artifact: frontend-package-validation-$(Build.BuildId)
+        displayName: Publish frontend packaging validation, not a deployment artifact

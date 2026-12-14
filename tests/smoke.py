@@ -8,6 +8,7 @@ from queue import Empty, Queue
 import re
 import subprocess
 from threading import Event, Thread
+from time import sleep
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 
@@ -29,6 +30,30 @@ STUDENT = {
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in {"/health/ready", "/prefix/health/ready"}:
+            self.server.readiness_paths.put(self.path)
+            mode = self.server.readiness_mode
+            if mode == "timeout":
+                self.server.release_readiness.wait(timeout=9)
+                return
+            if mode == "slow_healthy":
+                sleep(2.5)
+            self.send_response({
+                "healthy": 200, "slow_healthy": 200, "unhealthy": 503, "redirect": 302,
+                "unauthorized": 401, "no_content": 204,
+            }[mode])
+            if mode == "redirect":
+                self.send_header("Location", "/redirect-target")
+            body = b"backend-private-detail" if mode == "unhealthy" else b""
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/redirect-target":
+            self.server.redirect_followed.set()
+            self.send_response(200)
+            self.end_headers()
+            return
         if self.path in {"/api/Students?page=1", "/api/Students?page=2"}:
             if self.server.api_unavailable.is_set():
                 self.send_error(503, "fixture-private-error-detail")
@@ -62,7 +87,7 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
 
-def app_env(api_address, urlapi=None):
+def app_env(api_address, urlapi=None, environment="Development"):
     env = {
         key: value for key, value in os.environ.items()
         if not key.upper().startswith((
@@ -71,7 +96,7 @@ def app_env(api_address, urlapi=None):
         and key.upper() not in {"URLS", "URLAPI", "ALLOWEDHOSTS"}
     }
     env.update(
-        ASPNETCORE_ENVIRONMENT="Development",
+        ASPNETCORE_ENVIRONMENT=environment,
         ASPNETCORE_URLS="http://127.0.0.1:0",
         Api__Address=api_address,
     )
@@ -142,10 +167,38 @@ def expect_dependency_failure(base, unavailable):
     print("PASS API 503 surfaces as an error and recovers without a frontend restart")
 
 
+def expect_not_found(base, path):
+    try:
+        response = CLIENT.open(base + path, timeout=5)
+    except HTTPError as error:
+        response = error
+    with response:
+        if response.status != 404:
+            raise AssertionError(f"Expected 404 for {path}, got {response.status}")
+    print(f"PASS {path} returns 404 without an id")
+
+
+def expect_readiness(base, status):
+    try:
+        response = CLIENT.open(base + "/health/ready", timeout=10)
+    except HTTPError as error:
+        response = error
+    with response:
+        if (response.status != status or response.headers.get("Cache-Control") != "no-store"
+                or b"backend-private-detail" in response.read()):
+            raise AssertionError(f"Unexpected readiness response: {response.status}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Smoke-test the published frontend against a loopback fixture.")
     parser.add_argument("--dotnet", default="dotnet")
     parser.add_argument("--app", type=Path, default=DEFAULT_APP)
+    parser.add_argument(
+        "--environment",
+        choices=("Development", "Production"),
+        default="Development",
+        help="Set the ASP.NET Core environment for the frontend process.",
+    )
     parser.add_argument("--browser", action="store_true", help="Run the Playwright browser checks instead.")
     args = parser.parse_args()
     app = args.app.resolve(strict=True)
@@ -153,22 +206,51 @@ def main():
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
         server.api_unavailable = Event()
+        server.readiness_paths = Queue()
+        server.readiness_mode = "healthy"
+        server.release_readiness = Event()
+        server.redirect_followed = Event()
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
             fixture = f"http://127.0.0.1:{server.server_port}/"
-            with frontend(command, app.parent, app_env(fixture)) as base:
+            with frontend(command, app.parent, app_env(fixture, environment=args.environment)) as base:
                 if args.browser:
                     cli = ROOT / "node_modules" / "@playwright" / "test" / "cli.js"
                     reporter = "dot,junit" if os.environ.get("PLAYWRIGHT_JUNIT_OUTPUT_FILE") else "dot"
                     subprocess.run(
                         ["node", str(cli), "test", "students.spec.ts", "--workers=1",
                          "--global-timeout=90000", "--reporter", reporter],
-                        cwd=ROOT, env=dict(os.environ, CI="true", CONTOSO_TEST_URL=base),
+                        cwd=ROOT,
+                        env=dict(
+                            os.environ,
+                            CI="true",
+                            CONTOSO_TEST_URL=base,
+                            CONTOSO_TEST_ENVIRONMENT=args.environment,
+                        ),
                         check=True, timeout=120,
                     )
                     return
                 expect_page(base, "/health", "Healthy")
+                expect_readiness(base, 200)
+                server.readiness_mode = "slow_healthy"
+                expect_readiness(base, 200)
+                server.readiness_mode = "unhealthy"
+                expect_readiness(base, 503)
+                expect_page(base, "/health", "Healthy")
+                for mode in ("unauthorized", "no_content"):
+                    server.readiness_mode = mode
+                    expect_readiness(base, 503)
+                server.readiness_mode = "redirect"
+                expect_readiness(base, 503)
+                if server.redirect_followed.is_set():
+                    raise AssertionError("Readiness followed an API redirect")
+                server.readiness_mode = "timeout"
+                expect_readiness(base, 503)
+                server.release_readiness.set()
+                server.readiness_mode = "healthy"
+                expect_readiness(base, 200)
+                print("PASS readiness reports API status, rejects redirects, times out and recovers")
                 expect_page(base, "/", 'src="/images/campus.svg"')
                 expect_page(base, "/images/campus.svg", "<svg")
                 expect_page(base, "/images/university-icon.svg", "<svg")
@@ -177,13 +259,34 @@ def main():
                 expect_page(base, "/Students?SearchString=Learner", "Fixture")
                 expect_page(base, "/Students?SearchString=Missing", "No data")
                 expect_page(base, "/Students/Details/7", "Learner")
+                expect_not_found(base, "/Students/Details")
                 expect_dependency_failure(base, server.api_unavailable)
-            with frontend(command, app.parent, app_env("not-an-address", fixture)) as base:
+            with frontend(
+                command,
+                app.parent,
+                app_env("not-an-address", fixture, environment=args.environment),
+            ) as base:
                 expect_page(base, "/Students", "Fixture")
                 print("PASS URLAPI overrides Api__Address")
+            while not server.readiness_paths.empty():
+                server.readiness_paths.get_nowait()
+            with frontend(
+                command,
+                app.parent,
+                app_env(fixture + "prefix/", environment=args.environment),
+            ) as base:
+                expect_readiness(base, 200)
+                if server.readiness_paths.get(timeout=2) != "/prefix/health/ready":
+                    raise AssertionError("Readiness did not preserve the API path prefix")
+                print("PASS readiness preserves the API path prefix")
         finally:
             server.shutdown()
             thread.join()
+
+    with frontend(command, app.parent, app_env(fixture, environment=args.environment)) as base:
+        expect_readiness(base, 503)
+        expect_page(base, "/health", "Healthy")
+        print("PASS readiness fails closed when the backend refuses connections")
 
     for api_address, urlapi, key in (
         ("relative/path", None, "Api:Address (Api__Address)"),
@@ -191,7 +294,10 @@ def main():
         ("http://127.0.0.1:5081/", "http://127.0.0.1:5081/?unexpected=1", "URLAPI"),
     ):
         result = subprocess.run(
-            command, cwd=app.parent, env=app_env(api_address, urlapi), timeout=20,
+            command,
+            cwd=app.parent,
+            env=app_env(api_address, urlapi, environment=args.environment),
+            timeout=20,
             capture_output=True, text=True,
         )
         if result.returncode == 0 or f"{key} must be an absolute HTTPS URL" not in result.stderr:
