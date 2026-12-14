@@ -1,3 +1,6 @@
+using Azure.Core;
+using Azure.Identity;
+using ContosoUniversity.WebApplication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,19 +20,57 @@ builder.Services.Configure<CookiePolicyOptions>(options =>
 });
 
 var urlApi = builder.Configuration["URLAPI"];
-var apiAddressSetting = urlApi ?? builder.Configuration["Api:Address"];
+var apiBaseUrl = builder.Configuration["Api:BaseUrl"];
+var apiAddressSetting = urlApi ?? apiBaseUrl ?? builder.Configuration["Api:Address"];
 if (!Uri.TryCreate(apiAddressSetting, UriKind.Absolute, out var apiAddress)
     || (apiAddress.Scheme != Uri.UriSchemeHttps && (apiAddress.Scheme != Uri.UriSchemeHttp || !apiAddress.IsLoopback))
     || apiAddress.UserInfo.Length != 0
     || apiAddress.Query.Length != 0
     || apiAddress.Fragment.Length != 0)
 {
-    var configurationKey = urlApi != null ? "URLAPI" : "Api:Address (Api__Address)";
+    var configurationKey = urlApi != null ? "URLAPI"
+        : apiBaseUrl != null ? "Api:BaseUrl (Api__BaseUrl)" : "Api:Address (Api__Address)";
     throw new InvalidOperationException(
         $"{configurationKey} must be an absolute HTTPS URL (HTTP is allowed for loopback only), without user information, a query, or a fragment.");
 }
 
-builder.Services.AddHttpClient("client", client => client.BaseAddress = apiAddress);
+var hostingMode = builder.Configuration["Hosting:Mode"];
+var azureDev = string.Equals(hostingMode, "AzureDev", StringComparison.Ordinal);
+if (hostingMode != null && !azureDev)
+{
+    throw new InvalidOperationException("Hosting:Mode must be AzureDev when configured.");
+}
+var apiScope = builder.Configuration["Api:Scope"];
+if (azureDev && (!builder.Environment.IsEnvironment("AzureDev") || apiBaseUrl == null || urlApi != null
+    || apiAddress.Scheme != Uri.UriSchemeHttps
+    || !apiAddress.AbsolutePath.EndsWith("/", StringComparison.Ordinal)
+    || string.IsNullOrWhiteSpace(apiScope)
+    || !apiScope.StartsWith("api://", StringComparison.Ordinal)
+    || !apiScope.EndsWith("/.default", StringComparison.Ordinal)
+    || apiScope.Contains(' ') || apiScope.Contains('?') || apiScope.Contains('#')))
+{
+    throw new InvalidOperationException(
+        "AzureDev requires environment AzureDev, explicit HTTPS Api:BaseUrl ending in '/', no URLAPI override, and a dedicated api:// API scope ending in /.default.");
+}
+// Unauthenticated fixtures are local-only; remote calls must opt into managed identity.
+if (!azureDev && !apiAddress.IsLoopback)
+{
+    throw new InvalidOperationException("Remote backend access requires Hosting:Mode=AzureDev.");
+}
+
+var backendClient = builder.Services.AddHttpClient("client", client => client.BaseAddress = apiAddress)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false
+    });
+if (azureDev)
+{
+    builder.Services.AddSingleton<TokenCredential>(_ => new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned));
+    builder.Services.AddTransient<BackendReadHandler>(services =>
+        new BackendReadHandler(services.GetRequiredService<TokenCredential>(), apiAddress, apiScope));
+    backendClient.AddHttpMessageHandler<BackendReadHandler>();
+}
 builder.Services.AddHttpClient("readiness", client =>
 {
     client.BaseAddress = apiAddress;
@@ -54,6 +95,22 @@ if (!app.Environment.IsDevelopment())
 app.UseStaticFiles();
 
 app.UseRouting();
+if (!app.Environment.IsDevelopment())
+{
+    app.Use(async (context, next) =>
+    {
+        var page = context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Mvc.RazorPages.PageActionDescriptor>()?.ViewEnginePath;
+        var mutationPage = page != null && (page.EndsWith("/Create", StringComparison.OrdinalIgnoreCase)
+            || page.EndsWith("/Edit", StringComparison.OrdinalIgnoreCase)
+            || page.EndsWith("/Delete", StringComparison.OrdinalIgnoreCase));
+        if (mutationPage || (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method)))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        await next(context);
+    });
+}
 app.UseAuthorization();
 
 app.MapHealthChecks("/health");

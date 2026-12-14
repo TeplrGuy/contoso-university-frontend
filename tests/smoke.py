@@ -10,7 +10,7 @@ import subprocess
 from threading import Event, Thread
 from time import sleep
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,7 +91,7 @@ def app_env(api_address, urlapi=None, environment="Development"):
     env = {
         key: value for key, value in os.environ.items()
         if not key.upper().startswith((
-            "ASPNETCORE_", "DOTNET_", "KESTREL__", "KESTREL:", "API__", "API:",
+            "ASPNETCORE_", "DOTNET_", "KESTREL__", "KESTREL:", "API__", "API:", "HOSTING__", "HOSTING:",
         ))
         and key.upper() not in {"URLS", "URLAPI", "ALLOWEDHOSTS"}
     }
@@ -178,6 +178,32 @@ def expect_not_found(base, path):
     print(f"PASS {path} returns 404 without an id")
 
 
+def expect_read_only(base):
+    with CLIENT.open(base + "/Students", timeout=5) as response:
+        page = response.read().decode("utf-8")
+        if "Read-only access." not in page or re.search(r'href="[^"]*/(?:Create|Edit|Delete)', page):
+            raise AssertionError("Hosted student page exposes mutation links")
+    for area in ("Students", "Courses", "Departments", "Instructors"):
+        suffix = "?id=7" if area in ("Departments", "Instructors") else "/7"
+        for action in ("Create", "Edit" + suffix, "Delete" + suffix):
+            try:
+                response = CLIENT.open(base + f"/{area}/{action}", timeout=5)
+            except HTTPError as error:
+                response = error
+            with response:
+                if response.status != 403:
+                    raise AssertionError(f"Hosted mutation page {area}/{action} was not forbidden")
+    for method in ("POST", "PUT", "DELETE", "PATCH"):
+        try:
+            response = CLIENT.open(Request(base + "/Students/Create", method=method, data=b""), timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            if response.status != 403:
+                raise AssertionError(f"Hosted {method} was not forbidden")
+    print("PASS hosted UI hides write actions and denies mutation pages/methods")
+
+
 def expect_readiness(base, status):
     try:
         response = CLIENT.open(base + "/health/ready", timeout=10)
@@ -259,6 +285,10 @@ def main():
                 expect_page(base, "/Students?SearchString=Learner", "Fixture")
                 expect_page(base, "/Students?SearchString=Missing", "No data")
                 expect_page(base, "/Students/Details/7", "Learner")
+                if args.environment != "Development":
+                    expect_read_only(base)
+                else:
+                    expect_page(base, "/Students/Create", "Create")
                 expect_not_found(base, "/Students/Details")
                 expect_dependency_failure(base, server.api_unavailable)
             with frontend(
@@ -305,6 +335,36 @@ def main():
         if (urlapi or api_address) in result.stderr:
             raise AssertionError("Startup validation echoed the configured value")
         print(f"PASS startup rejects invalid {key}")
+
+    for changes in (
+        {"Api__BaseUrl": "https://backend.invalid/", "Api__Scope": "api://university/.default",
+         "Hosting__Mode": "AzureDev", "ASPNETCORE_ENVIRONMENT": "Development"},
+        {"Api__BaseUrl": fixture, "Api__Scope": "api://university/.default", "Hosting__Mode": "AzureDev"},
+        {"Api__BaseUrl": "https://backend.invalid/", "Api__Scope": "https://management.azure.com/.default",
+         "Hosting__Mode": "AzureDev"},
+        {"Api__BaseUrl": "https://backend.invalid/"},
+        {"Hosting__Mode": "Typo"},
+    ):
+        env = app_env(fixture, environment="AzureDev")
+        env.update(changes)
+        result = subprocess.run(command, cwd=app.parent, env=env, timeout=20, capture_output=True, text=True)
+        if result.returncode == 0 or "InvalidOperationException" not in result.stderr:
+            raise AssertionError("Unsafe hosting configuration was not rejected at startup")
+    print("PASS AzureDev rejects insecure configuration and remote anonymous access")
+
+    env = app_env(fixture, environment="AzureDev")
+    env.update(Hosting__Mode="AzureDev", Api__BaseUrl="https://backend.invalid/",
+               Api__Scope="api://university/.default")
+    with frontend(command, app.parent, env) as base:
+        expect_page(base, "/health", "Healthy")
+        try:
+            response = CLIENT.open(base + "/Students/Create", timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            if response.status != 403:
+                raise AssertionError("AzureDev exposed a mutation page")
+    print("PASS explicit AzureDev configuration starts and denies mutation before credential acquisition")
 
 
 if __name__ == "__main__":

@@ -45,11 +45,17 @@ jobs:
           $project = '.\src\ContosoUniversity.WebApplication\ContosoUniversity.WebApplication.csproj'
           dotnet restore $project --configfile .\build\nuget-audit.config --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=high '-p:WarningsAsErrors=NU1900%3BNU1903%3BNU1904%3BNU1905'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet restore .\tests\Frontend.TransportTests\Frontend.TransportTests.csproj --configfile .\build\nuget-audit.config --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=high '-p:WarningsAsErrors=NU1900%3BNU1903%3BNU1904%3BNU1905'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project .\tests\Frontend.TransportTests\Frontend.TransportTests.csproj -c Release --no-restore
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet build $project -c Release --no-restore
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet publish $project -c Release --no-build -o $env:BASELINE_OUTPUT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python .\tests\smoke.py --app (Join-Path $env:BASELINE_OUTPUT 'ContosoUniversity.WebApplication.dll')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python .\tests\smoke.py --app (Join-Path $env:BASELINE_OUTPUT 'ContosoUniversity.WebApplication.dll') --environment Production
           exit $LASTEXITCODE
         displayName: Build, publish and exercise Razor Pages
         env:
@@ -115,7 +121,7 @@ jobs:
             sourceVersion = $env:BUILD_SOURCEVERSION
             archive = Split-Path -Leaf $archive
             sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-            releaseEligible = $false
+            releaseEligible = ($env:BUILD_SOURCEBRANCH -eq 'refs/heads/main')
           } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output.FullName 'manifest.json') -Encoding utf8
         displayName: Verify frontend ZIP and record build provenance
         env:
@@ -124,4 +130,4 @@ jobs:
 
       - publish: $(Build.ArtifactStagingDirectory)\frontend-package-validation
         artifact: frontend-package-validation-$(Build.BuildId)
-        displayName: Publish frontend packaging validation, not a deployment artifact
+        displayName: Publish immutable frontend package (main only eligible)
