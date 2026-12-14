@@ -99,6 +99,7 @@ Set these nonsecret App Service settings:
 | `Api__BaseUrl` | `https://<private-backend-host>/` (trailing slash required) |
 | `Api__Scope` | `api://<dedicated-backend-application-client-id>/.default` |
 | `AllowedHosts` | Exact approved frontend App Service and public edge hostnames, separated by `;` |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` for the network-restricted Linux App Service reverse proxy |
 
 Remove legacy `URLAPI` overrides. Enable the frontend **system-assigned** managed
 identity and grant its service principal only the backend application's
@@ -128,6 +129,11 @@ There are no frontend database initialization or migration commands. Infrastruct
 Entra application/role provisioning, Front Door ingress restrictions and SCM
 deployment identity/network controls are owned by the separate release system.
 This change neither provisions Azure nor permits Production deployment.
+The forwarded-headers setting must accompany the release system's private
+ingress/approved-edge restrictions; it trusts proxy headers and must not be used
+on an unrestricted origin. It allows HTTPS redirection to recognize TLS
+terminated at the App Service proxy rather than redirecting indefinitely.
+See [Microsoft's Linux reverse-proxy guidance](https://learn.microsoft.com/aspnet/core/host-and-deploy/proxy-load-balancer#forward-the-scheme-for-linux-and-non-iis-reverse-proxies).
 
 Run the credential transport regression without Azure:
 
