@@ -15,9 +15,8 @@ the backend's readiness contract, not an end-to-end user journey.
 
 Run these commands from the repository root in PowerShell. Installations are not
 part of this workflow. The repository pins .NET SDK `10.0.405` for the local
-build; upstream pinned `6.0.300` with `latestFeature` roll-forward. The target
-remains `net6.0`, and running the publish output requires the .NET and ASP.NET
-Core 6.0 runtimes (verified with `6.0.36`).
+build. The frontend targets `net10.0`, and running the framework-dependent
+publish output requires the .NET and ASP.NET Core 10 runtimes.
 
 ```powershell
 dotnet --version
@@ -29,7 +28,7 @@ $env:ASPNETCORE_URLS = 'http://127.0.0.1:5080'
 $env:Api__Address = 'http://127.0.0.1:5081/' # Use the running backend's loopback URL.
 Remove-Item Env:\URLAPI -ErrorAction SilentlyContinue
 
-Push-Location .\src\ContosoUniversity.WebApplication\bin\Release\net6.0\publish
+Push-Location .\src\ContosoUniversity.WebApplication\bin\Release\net10.0\publish
 try {
     dotnet .\ContosoUniversity.WebApplication.dll
 } finally {
@@ -71,31 +70,102 @@ publication failures fail the job.
 
 ## Configuration
 
-- `URLAPI` takes precedence over `Api__Address` (JSON key `Api:Address`). Remove
+- `URLAPI` takes precedence over `Api__BaseUrl`, then `Api__Address` (JSON key `Api:Address`). Remove
   `URLAPI` to use the latter. An invalid override stops startup rather than silently
   falling back. Use an absolute HTTPS URL for remote backends, or HTTP for loopback.
   Do not include credentials, a query or a fragment. Put a trailing slash after
   any API host path prefix so the existing relative routes resolve beneath it.
+- Remote backends require the explicit `AzureDev` hosting configuration below;
+  unauthenticated backend fixtures are restricted to loopback.
 - The default API address is `http://127.0.0.1:5081/`. `AllowedHosts` allows local
   hostnames by default; set it explicitly for approved hosting. TLS certificate
   validation remains enabled. HTTPS redirection and HSTS are retained outside
   `Development`; the documented plaintext listener is for loopback testing only.
 - The split does not include upstream telemetry, launch profiles, deployment
   settings or the unused sample controller that reported synthetic database
-  health. The Release build's `NETSDK1138` warning is expected: .NET 6 is out of
-  support. Local smoke readiness is not deployment approval.
+  health. Local smoke readiness is not deployment approval.
+
+### App Service Dev (read-only)
+
+Retains the supported runtime changes from this branch: .NET 10 / SDK 10.0.405.
+Use Linux App Service's ASP.NET Core 10 runtime and startup command
+`dotnet ContosoUniversity.WebApplication.dll` against the flat publish ZIP.
+Set these nonsecret App Service settings:
+
+| Setting | Required value |
+| --- | --- |
+| `ASPNETCORE_ENVIRONMENT` | `AzureDev` |
+| `Hosting__Mode` | `AzureDev` |
+| `Api__BaseUrl` | `https://<private-backend-host>/` (trailing slash required) |
+| `Api__Scope` | `api://<dedicated-backend-application-client-id>/.default` |
+| `AllowedHosts` | Exact approved frontend App Service and public edge hostnames, separated by `;` |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` for the network-restricted Linux App Service reverse proxy |
+
+Remove legacy `URLAPI` overrides. Enable the frontend **system-assigned** managed
+identity and grant its service principal only the backend application's
+`University.Read` application role. `ManagedIdentityCredential` does not fall back
+to developer credentials, environment secrets or a user-assigned identity.
+The backend validates the dedicated token audience, tenant issuer, role and
+frontend identity's client ID (`azp`/`appid`). For Entra v2 access tokens the
+backend audience setting is the dedicated API application's GUID; for v1 it is
+the configured `api://` URI. Match the registration's token version; do not use
+ARM, Graph or SQL audiences. This frontend requests one scope and transmits the
+bearer token only on server-side GET/HEAD requests under the configured backend
+HTTPS address. Redirects and cookie forwarding are disabled.
+
+The public UI permits reads only. Outside `Development`, all unsafe HTTP methods
+and Create/Edit/Delete Razor endpoints return 403; mutation links are hidden.
+Local `Development` behavior remains available on loopback. Backend writes must
+also remain denied: authorizing the frontend application's identity is **not**
+user authorization. Enabling hosted writes requires a separately reviewed user
+authentication, delegated authorization and anti-forgery design.
+
+Frontend liveness is `/health`, dependency readiness is `/health/ready`, student
+journeys are `/Students`, `/Students?SearchString=<name>`,
+`/Students?PageNumber=2`, `/Students/Details/<id>`. The frontend requires private
+backend DNS/connectivity through App Service VNet integration; its `/health/ready`
+calls backend `/health/ready` without bearer credentials (anonymous health only).
+There are no frontend database initialization or migration commands. Infrastructure,
+Entra application/role provisioning, Front Door ingress restrictions and SCM
+deployment identity/network controls are owned by the separate release system.
+This change neither provisions Azure nor permits Production deployment.
+The forwarded-headers setting must accompany the release system's private
+ingress/approved-edge restrictions; it trusts proxy headers and must not be used
+on an unrestricted origin. It allows HTTPS redirection to recognize TLS
+terminated at the App Service proxy rather than redirecting indefinitely.
+See [Microsoft's Linux reverse-proxy guidance](https://learn.microsoft.com/aspnet/core/host-and-deploy/proxy-load-balancer#forward-the-scheme-for-linux-and-non-iis-reverse-proxies).
+
+Run the credential transport regression without Azure:
+
+```powershell
+dotnet run --project .\tests\Frontend.TransportTests\Frontend.TransportTests.csproj -c Release
+python .\tests\smoke.py --environment Production
+npm run test:browser -- --environment Production
+```
+
+The transport test injects a synthetic credential and verifies scope/header,
+destination confinement, mutation rejection and fail-closed token acquisition.
+It is not proof of a real managed identity role assignment. Smoke tests use the
+loopback JSON fixture, including hosted read-only denials and startup validation;
+Chromium verifies read-only keyboard navigation and common vendor asset fallbacks.
+Form validation scripts are not loaded on the hosted read-only student page.
+Real identity acquisition, private routing and SQL-backed reads require deployed
+Dev validation.
 
 ## CI packaging validation
 
 Successful Azure Pipelines validation publishes `frontend-package-validation-<build-id>`
 with a flat ZIP of the tested publish output and a `manifest.json` containing
-the source commit, build ID, and ZIP SHA-256. The manifest marks the artifact
-as ineligible for deployment. Retrieve it by the exact build ID, not `latest`.
+the source commit, build ID, and ZIP SHA-256. The manifest sets `releaseEligible`
+only for `refs/heads/main`; PR and branch-validation packages remain ineligible.
+Retrieve it by the exact successful build ID, not `latest`.
 Before writing the manifest, CI compares every ZIP file with the tested publish
 output by SHA-256 without extracting it and rejects missing, extra, duplicate,
 unsafe, linked, or altered entries. This integrity check is not independent
-authentication of the build, source, branch checks, or approvals, and it does
-not make the package eligible for deployment.
+authentication of the build, source, branch checks, or approvals. The release
+pipeline must independently verify a successful protected-main run, approved
+commit, expected application/build/commit and ZIP hash, required checks and
+environment approvals. `releaseEligible` alone does not authorize deployment.
 
 Run the verifier's focused tests with
 `python -m unittest discover -s tests -p test_verify_package.py -v`.

@@ -53,6 +53,9 @@
 
     <div class="container body-content">
         <main id="main-content" tabindex="-1">
+            <environment exclude="Development">
+                <p class="alert alert-info">Read-only access. Changes to university records are not enabled on this site.</p>
+            </environment>
             @RenderBody()
         </main>
         <hr />
