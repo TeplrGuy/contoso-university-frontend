@@ -115,6 +115,12 @@ Only synthetic, non-sensitive repository context is permitted; never include
 secrets or customer data. A successful agent job is not proof of a published
 comment, a created PR or passing independent tests: inspect the actual output.
 
+GitHub-native pull-request confidence checks add CodeQL, dependency review,
+bounded Dependabot updates, and a structured PR summary without changing the
+Azure Pipelines build gate. See
+[`docs/github-native-sdlc.md`](docs/github-native-sdlc.md) for the review flow,
+required repository capabilities, and safe rollout guidance.
+
 ## Source and notices
 
 Adapted from [Gibs's MIT-licensed source at `0716ee7`](https://github.com/TeplrGuy/app-dotnet-azsql-appsvc/tree/0716ee7262eff2c268ebb72097ceb93e0fc83536).
